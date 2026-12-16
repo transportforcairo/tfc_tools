@@ -22,36 +22,12 @@ def run_migration(observer_db_params, sdi_db_params, observer_project_id, feedba
     from ..tfc_tools_common.stop_params import StopParams
     if stop_params is None:
         stop_params = StopParams()
-    _stop_params_dict = stop_params.as_dict()
     feedback.pushInfo(f"Stop-extraction parameters: {stop_params.describe()}")
 
-    # Translate the vehicle-pooling flag into the SQL placeholders used by od_stats.sql.
-    # When distinguishing, group by real vehicle_name and join on it too.
-    # When pooling, group by a constant so all vehicles share one average, and drop the
-    # vehicle_name condition from the join so vehicles with zero samples still receive a duration.
-    #
-    # The tiered-estimation version of od_stats.sql introduces additional joins with
-    # different alias pairs, each needing their own vehicle-equality clause:
-    #   - vehicle_join_condition_t1_s   : tier1_calculated (t1) ↔ od_segments (s)
-    #   - vehicle_join_condition_c_t1   : candidates (c)        ↔ tier1_calculated (t1)
-    # Tier 3 is grouped by either (o_id,d_id,vehicle_name) or (o_id,d_id), and the
-    # corresponding LEFT JOIN uses {tier3_group_keys} / {tier3_join_condition_wn_t3}.
-    _sql_subs = {k: v for k, v in _stop_params_dict.items() if k != "distinguish_speeds_by_vehicle"}
-    if stop_params.distinguish_speeds_by_vehicle:
-        _sql_subs["vehicle_group_expr"]             = "obs.vehicle_name"
-        _sql_subs["vehicle_join_condition"]         = "AND od_segments.vehicle_name = avg_durations.vehicle_name"
-        _sql_subs["vehicle_join_condition_t1_s"]    = "AND t1.vehicle_name = s.vehicle_name"
-        _sql_subs["vehicle_join_condition_c_t1"]    = "AND c.vehicle_name = t1.vehicle_name"
-        _sql_subs["tier3_group_keys"]               = "o_id, d_id, vehicle_name"
-        _sql_subs["tier3_join_condition_b_t3"]      = ("b.o_id = t3.o_id AND b.d_id = t3.d_id "
-                                                      "AND b.vehicle_name = t3.vehicle_name")
-    else:
-        _sql_subs["vehicle_group_expr"]             = "'_pooled_'::text"
-        _sql_subs["vehicle_join_condition"]         = ""
-        _sql_subs["vehicle_join_condition_t1_s"]    = ""
-        _sql_subs["vehicle_join_condition_c_t1"]    = ""
-        _sql_subs["tier3_group_keys"]               = "o_id, d_id"
-        _sql_subs["tier3_join_condition_b_t3"]      = "b.o_id = t3.o_id AND b.d_id = t3.d_id"
+    # The local time zone is required (RouteLab has none); it goes into
+    # transit.agencies.agency_timezone (GTFS) and into the build record.
+    from ..tfc_tools_common.sdi_derived import validate_timezone
+    local_timezone = validate_timezone(stop_params.local_timezone)
 
     OBSERVER_PROJECT_ID = observer_project_id #MODIFIED THIS
 
@@ -225,7 +201,7 @@ def run_migration(observer_db_params, sdi_db_params, observer_project_id, feedba
             "agency_id":        r["name"],
             "agency_name":      r["name"],
             "agency_url":       None,
-            "agency_timezone":  None,
+            "agency_timezone":  local_timezone,
             "common_name":      r["name"],
             "has_serial":       bool(r["has_serial"]),
             "vehicle_id":       vehicle_gid_by_name.get(r["name"])  # link by name
@@ -569,14 +545,8 @@ def run_migration(observer_db_params, sdi_db_params, observer_project_id, feedba
     trips.sort_values(['observer_route_id', 'interval_gid'])[['observer_id', 'interval_gid', 'avg_headway_sec']]
 
     
-    ## Apply update trips view
-    with open(sql_path("updated_trips_view.sql")) as f:
-        trips_view_sql_query = f.read()
-        run_ddl_sql(f"""
-                DROP MATERIALIZED VIEW IF EXISTS transit.trips_view cascade;
-                CREATE MATERIALIZED VIEW transit.trips_view AS
-                {trips_view_sql_query};
-                """, city_db_con)
+    # transit.trips_view and the other derived views are built at the end
+    # (tfc_tools_common/sdi_derived_sql.py), after the trip geometries are final.
 
 
     # ## Raw data
@@ -779,24 +749,6 @@ def run_migration(observer_db_params, sdi_db_params, observer_project_id, feedba
     feedback.pushInfo("raw.frequency_instances is finished")
 
     
-    # TODO: LCTF continue from here. Waiting on stops digitization to be done.
-    # UPDATE: Stops digitization automated by running this sql below
-    with open(sql_path("create_processed_stops.sql")) as f:
-        create_processed_stops_sql_query = f.read().format(**_sql_subs)
-        run_ddl_sql(create_processed_stops_sql_query, city_db_con)
-
-
-    with open(sql_path("trips_stops_sequence.sql")) as f:
-            trips_stops_sequence_sql_query = f.read().format(**_sql_subs)
-            run_ddl_sql(trips_stops_sequence_sql_query, city_db_con) # we used run_ddl_sql here bec. trips_stops_sequence.sql has CREATE in it
-    with open(sql_path("od_stats.sql")) as f:
-        od_stats_sql = f.read().format(**_sql_subs)
-        # city_db_con.execute(text(od_stats_sql))
-        run_ddl_sql(od_stats_sql, city_db_con)
-    feedback.pushInfo("od_stats is finished")
-
-
-    
     # Reassign representative geometry to trips using updated algorithm (Frechet distance)
     # NOTE: This SQL is a static statement with no user-supplied values interpolated.
     # It's declared as a plain string (not an f-string) so Bandit's B608 doesn't
@@ -921,6 +873,19 @@ def run_migration(observer_db_params, sdi_db_params, observer_project_id, feedba
                 
                 """)
         )
+    # Commit the geometry update (SQLAlchemy 2 does not autocommit DML; before,
+    # this update ran last with no commit and could be discarded).
+    city_db_con.connection.commit()
+    feedback.pushInfo("Trip geometries set to the representative survey (Fréchet).")
+
+    # Derived views — built on the final trip geometries: trips_view, stops,
+    # trip_stops_sequence, od_stats. Same code as "Refresh SDI derived layers".
+    from ..tfc_tools_common.sdi_derived_sql import rebuild_postgres_derived
+    dbapi = city_db_con.connection
+    rebuild_postgres_derived(
+        getattr(dbapi, "dbapi_connection", dbapi), stop_params, feedback,
+        rebuild_stops=True, include_qa=True, force_full=True,
+    )
 
     try:
         ...

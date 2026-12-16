@@ -34,7 +34,7 @@ ROOT = Path(__file__).resolve().parent
 
 # Directory names excluded anywhere in the tree.
 EXCLUDE_DIRS = {
-    "test", "tests", "__pycache__", ".git", ".pytest_cache",
+    "test", "tests", "tests_offline", "__pycache__", ".git", ".pytest_cache",
     "scripts",          # dev shell helpers
     ".mypy_cache", ".ruff_cache",
 }

@@ -262,10 +262,22 @@ class ExportSDIToGeoPackageAlgorithm(QgsProcessingAlgorithm):
             trips_base = None
             feedback.pushInfo(f"transit.trips base table not exported ({e}).")
 
+        # Build record (local time zone etc.), so a later GeoPackage refresh
+        # reuses the same time zone without asking again.
+        try:
+            build_info = dict(read_df(source, "transit._derived_build_info")[["key", "value"]].values)
+        except Exception:
+            build_info = {}
+
         # Optional QA layers
+        stop_points = None
         stop_clusters = None
         stops_auto = None
         if include_qa:
+            try:
+                stop_points = read_gdf(source, "transit._stop_points", geom_col="geom")
+            except Exception:
+                stop_points = None
             try:
                 stop_clusters = read_gdf(source, "transit._stop_clusters", geom_col="centroid")
             except Exception:
@@ -343,6 +355,13 @@ class ExportSDIToGeoPackageAlgorithm(QgsProcessingAlgorithm):
                 _write_gdf(out_gpkg, "transit__stop_clusters", stop_clusters)
             if stops_auto is not None:
                 _write_gdf(out_gpkg, "transit_stops_auto", stops_auto)
+            if stop_points is not None:
+                _write_gdf(out_gpkg, "transit__stop_points", stop_points)
+
+        if build_info:
+            from ..tfc_tools_common.sdi_derived import write_build_info_gpkg
+            keep = {k: v for k, v in build_info.items() if k in ("local_timezone", "metric_srid", "params", "plugin_version", "built_at")}
+            write_build_info_gpkg(out_gpkg, keep)
 
         if include_raw:
             if raw_stops is not None:

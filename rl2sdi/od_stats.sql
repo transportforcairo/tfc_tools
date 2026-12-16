@@ -1,130 +1,161 @@
+/*==============================================================================
+   od_stats  —  travel time per segment, interval and vehicle type
+   ----------------------------------------------------------------------------
+   Same rules as tfc_tools_common/sdi_derived.py::build_od_stats.
+
+   PHASE 1 (observed, "calculated"):
+   * Segments = consecutive stops of each trip in trip_stops_sequence
+     (positions clamped to 0..1; zero-length / backwards segments skipped).
+   * A survey (valid, finished onboard instance) is timed only at the stops of
+     its OWN trip: last trackpoint within {trackpoint_buffer_m} m of each stop.
+   * It observes segment O->D when O and D are both on its trip, O first, its
+     own along-trip distance O->D matches the segment length within
+     max(50 m, 20 %), and it reached D after O.
+   * Per vehicle type: only surveys whose own vehicle type equals the
+     segment's count — from any route, so all trips of that vehicle type add
+     to the sample. Pooled mode: all surveys count for every vehicle type.
+   * Intervals are matched on LOCAL departure time from O in {local_timezone_literal}:
+     [start, end), wrapping past midnight when end <= start, and on the
+     weekday flags when transit.intervals has mon..sun columns.
+   PHASE 2: tiers 2-6 estimate segment/interval rows without observations.
+
+   Distances in metres in the local UTM zone ({metric_srid}).
+==============================================================================*/
+
+CREATE INDEX IF NOT EXISTS trackpoints_instance_idx ON raw.trackpoints (onboard_instance_id);
+CREATE INDEX IF NOT EXISTS trackpoints_m{metric_srid}_gix ON raw.trackpoints USING GIST (ST_Transform(geom, {metric_srid}));
+CREATE INDEX IF NOT EXISTS stops_m{metric_srid}_gix ON transit.stops USING GIST (ST_Transform(geom, {metric_srid}));
+
+-- ----------------------------------------------------------------------------
+-- QA + planner aid: when each valid, finished survey passed each stop of its
+-- own trip (last trackpoint within {trackpoint_buffer_m} m). A real table, so
+-- Postgres has row counts for it (CTE estimates of 1 row made od_stats pick
+-- nested loops that grow quadratically).
+-- ----------------------------------------------------------------------------
 DROP MATERIALIZED VIEW IF EXISTS transit.od_stats CASCADE;
+DROP MATERIALIZED VIEW IF EXISTS transit._survey_stop_times CASCADE;
+CREATE MATERIALIZED VIEW transit._survey_stop_times AS
+WITH
+    valid_oi AS (
+    SELECT oi.id::text AS instance_id,
+           t.gid       AS t_id,
+           COALESCE(vi.name, vt.name)::text AS inst_vehicle
+    FROM raw.onboard_instances oi
+    JOIN transit.trips t ON t.observer_id::text = oi.trip_id::text
+    {inst_vehicle_join}
+    LEFT JOIN transit.agencies ta ON ta.gid = t.agency_id
+    LEFT JOIN transit.vehicles vt ON vt.gid = ta.vehicle_id
+    WHERE lower(oi.valid::text) IN ('true', 't', '1', 'yes')
+      AND lower(oi.status::text) = 'finished'
+),
+inst_stops AS (
+    SELECT v.instance_id, v.t_id, v.inst_vehicle, ts.stop_id, ts.stop_sequence, ts.distance
+    FROM valid_oi v
+    JOIN transit.trip_stops_sequence ts ON ts.t_id = v.t_id
+),
+-- Trackpoint ↔ stop matches, found once for all surveys (cost grows with
+-- the number of matches, not with surveys × stops); MATERIALIZED keeps the
+-- planner from turning it into a per-survey nested loop.
+tp_near AS MATERIALIZED (
+    SELECT tp.onboard_instance_id::text AS instance_id,
+           s.gid::text                  AS stop_id,
+           MAX({tp_time_expr})          AS t
+    FROM raw.trackpoints tp
+    JOIN transit.stops s
+      ON ST_DWithin(ST_Transform(tp.geom, {metric_srid}), ST_Transform(s.geom, {metric_srid}),
+                    {trackpoint_buffer_m})
+    WHERE s.geom IS NOT NULL
+      AND tp.onboard_instance_id::text IN (SELECT instance_id FROM valid_oi)
+    GROUP BY 1, 2
+)
+SELECT i.instance_id, i.t_id, i.inst_vehicle, i.stop_id, i.stop_sequence, i.distance, n.t
+FROM inst_stops i
+JOIN tp_near n ON n.instance_id = i.instance_id AND n.stop_id = i.stop_id;
+
+CREATE INDEX IF NOT EXISTS _survey_stop_times_idx ON transit._survey_stop_times (instance_id, stop_id);
+ANALYZE transit._survey_stop_times;
+
 CREATE MATERIALIZED VIEW transit.od_stats AS (
     WITH RECURSIVE
     -- ========================================================================
-    -- PHASE 1: Build od_segments + compute Tier-1 (calculated) durations.
-    -- Identical to the previous (non-tiered) version up through od_observations.
+    -- PHASE 1: segments and observed (Tier-1) durations
     -- ========================================================================
+    trips_m AS (
+        SELECT gid, ST_Transform(geom, {metric_srid}) AS gm
+        FROM transit.trips_view
+        WHERE geom IS NOT NULL
+    ),
+    tss_pairs AS (
+        SELECT ts.t_id,
+               ts.stop_id AS o_id,
+               LEAD(ts.stop_id) OVER w AS d_id,
+               ts.vehicle_name,
+               LEAST(GREATEST(ts.distance_frac, 0.0), 1.0) AS o_frac,
+               LEAST(GREATEST(LEAD(ts.distance_frac) OVER w, 0.0), 1.0) AS d_frac,
+               LEAD(ts.distance) OVER w - ts.distance AS dist
+        FROM transit.trip_stops_sequence ts
+        WINDOW w AS (PARTITION BY ts.t_id ORDER BY ts.stop_sequence)
+    ),
     od_segments AS (
-        SELECT DISTINCT ON (o_id, d_id, vehicle_name, geom)
-            o_id,
-            d_id,
-            vehicle_name,
-            avg(dist) as dist,
-            geom,
-            count(*)
+        SELECT o_id, d_id, vehicle_name, AVG(dist) AS dist, geom, COUNT(*) AS n_trips
         FROM (
-            SELECT * FROM (
-                SELECT
-                    ts.stop_id as o_id,
-                    LEAD(ts.stop_id, 1) OVER (PARTITION BY ts.t_id ORDER BY ts.t_id, ts.stop_sequence) as d_id,
-                    ts.vehicle_name,
-                    ts.distance_frac as o_frac,
-                    LEAD(ts.distance, 1) OVER (PARTITION BY ts.t_id ORDER BY ts.t_id, ts.stop_sequence) - ts.distance as dist,
-                    st_linesubstring(trip.geom, ts.distance_frac,
-                        LEAD(ts.distance_frac, 1) OVER (PARTITION BY ts.t_id ORDER BY ts.t_id, ts.stop_sequence)) as geom
-                FROM transit.trip_stops_sequence ts
-                JOIN transit.trips_view trip ON ts.t_id = trip.gid
-                -- Note: distance_frac<1 must filter only the ORIGIN row, not the LEAD target.
-                -- Previously this was on the JOIN condition which also dropped rows that
-                -- would have been the DESTINATION of the preceding segment — making the
-                -- last segment of every trip vanish (whenever its destination was the
-                -- trip terminal at frac=1.0). Mirrors Python's `if af >= 1.0: continue`.
-            ) AS _
-            WHERE d_id IS NOT NULL AND o_frac < 1
-        ) AS _
+            SELECT p.o_id, p.d_id, p.vehicle_name, p.dist,
+                   ST_Transform(ST_LineSubstring(t.gm, p.o_frac, p.d_frac), 4326) AS geom
+            FROM tss_pairs p
+            JOIN trips_m t ON t.gid = p.t_id
+            WHERE p.d_id IS NOT NULL AND p.o_frac < 1 AND p.d_frac > p.o_frac AND p.dist > 0
+        ) x
         GROUP BY o_id, d_id, vehicle_name, geom
     ),
-    trackpoints_near_stops AS (
-        SELECT
-            ss.gid as stop_id,
-            ss.gid as gtfs_id,
-            onboard_instance_id as instance_id,
-            timestamp as time
-        FROM
-            raw.trackpoints t
-            JOIN (
-                SELECT * FROM raw.onboard_instances raw_oi
-                WHERE raw_oi.valid = 'true' AND raw_oi.status = 'finished'
-            ) oi ON t.onboard_instance_id = oi.id,
-            transit.stops ss
-        WHERE ST_DWithin(t.geom::geography, ss.geom::geography, {trackpoint_buffer_m})
+    seg_keys AS (
+        SELECT {seg_key_cols}, AVG(dist) AS dist
+        FROM (SELECT o_id, d_id, vehicle_name, AVG(dist) AS dist FROM od_segments
+              GROUP BY o_id, d_id, vehicle_name) k
+        GROUP BY {seg_key_cols}
     ),
-    o_timestamps AS (
-        -- vehicle_name is taken from od_segments (i.e. trip_stops_sequence's
-        -- declared vehicle type for each OD pair), not from the onboard
-        -- instance's registered vehicle. This mirrors the Python pipeline —
-        -- see refresh_sdi_derived_algorithm.py::_build_od_stats where
-        -- tp_near_df is joined to od_segments[["o_id","vehicle_name"]].
-        -- Historically this CTE joined raw.onboard_instances → transit.vehicles
-        -- and used v."name" as o_vehicle_name; that produced tier-1 rows under
-        -- vehicle_name combos Python would reject (because the onboard
-        -- instance's registered vehicle can differ from the vehicle_name
-        -- declared on the trip).
-        SELECT
-            seg.o_id as o_id,
-            min(trackpoints_near_stops.gtfs_id) as o_gtfs_id,
-            instance_id as o_instance_id,
-            max(time) as o_time,
-            seg.vehicle_name as o_vehicle_name
-        FROM trackpoints_near_stops, od_segments as seg, raw.onboard_instances oi
-        WHERE trackpoints_near_stops.stop_id::text = seg.o_id
-          AND oi.id = instance_id
-        GROUP BY instance_id, seg.o_id, seg.vehicle_name
+    od_raw AS (
+        SELECT a.instance_id,
+               a.stop_id AS o_id,
+               b.stop_id AS d_id,
+               {obs_vehicle_expr} AS vehicle_name,
+               a.t AS o_time,
+               EXTRACT(EPOCH FROM (b.t - a.t))::double precision AS time_diff
+        FROM transit._survey_stop_times a
+        JOIN seg_keys sk ON sk.o_id = a.stop_id {obs_vehicle_join}
+        JOIN transit._survey_stop_times b
+          ON b.instance_id = a.instance_id
+         AND b.stop_id = sk.d_id
+         AND b.stop_sequence > a.stop_sequence
+        WHERE b.t > a.t
+          AND ABS((b.distance - a.distance) - sk.dist) <= GREATEST(50.0, 0.2 * sk.dist)
     ),
-    d_timestamps AS (
-        SELECT
-            seg.d_id as d_id,
-            min(trackpoints_near_stops.gtfs_id) as d_gtfs_id,
-            instance_id as d_instance_id,
-            max(time) as d_time,
-            seg.vehicle_name as d_vehicle_name
-        FROM trackpoints_near_stops, od_segments as seg, raw.onboard_instances oi
-        WHERE trackpoints_near_stops.stop_id::text = seg.d_id
-          AND oi.id = instance_id
-        GROUP BY instance_id, seg.d_id, seg.vehicle_name
-    ),
-    od_timestamps AS (
-        -- Python also requires the vehicle_name to match between the o and d
-        -- sides of the same instance (see _build_od_stats: merge on
-        -- ["instance_id", "vehicle_name"]). Enforce that here too.
-        SELECT
-            o_id, d_id,
-            o_gtfs_id as from_id,
-            d_gtfs_id as to_id,
-            o_time, d_time,
-            o_instance_id as instance_id,
-            o_vehicle_name as vehicle_name
-        FROM o_timestamps
-        JOIN d_timestamps ON o_instance_id = d_instance_id
-                          AND o_vehicle_name = d_vehicle_name
+    od_local AS (
+        SELECT o.*, (o.o_time AT TIME ZONE {local_timezone_literal}) AS o_local
+        FROM od_raw o
     ),
     od_observations AS (
-        SELECT
-            tmp.o_id, tmp.d_id, tmp.vehicle_name, tmp.from_id, tmp.to_id,
-            tmp.time_diff, i.gid AS interval_id, i.name AS interval_name,
-            i.start_time AS interval_start
-        FROM (
-            SELECT *, EXTRACT(EPOCH FROM (d_time - o_time)) AS time_diff
-            FROM od_timestamps
-        ) AS tmp,
-            transit.intervals i
-        WHERE (tmp.time_diff > 0)
-          AND (tmp.o_time::time BETWEEN i.start_time AND i.end_time)
-          AND (i.active)
+        SELECT o.o_id, o.d_id, o.vehicle_name,
+               o.o_id AS from_id, o.d_id AS to_id,
+               o.time_diff,
+               i.gid AS interval_id, i.name AS interval_name, i.start_time AS interval_start
+        FROM od_local o
+        JOIN transit.intervals i
+          ON i.active
+         AND CASE WHEN i.end_time > i.start_time
+                  THEN o.o_local::time >= i.start_time AND o.o_local::time < i.end_time
+                  ELSE o.o_local::time >= i.start_time OR o.o_local::time < i.end_time
+             END
+         {interval_day_filter}
     ),
-    -- Tier 1 — CALCULATED durations. GROUP BY uses {vehicle_group_expr}:
-    --   distinguish on  → obs.vehicle_name      (one average per vehicle type)
-    --   distinguish off → '_pooled_'::text      (pooled across vehicle types)
-    -- vehicle_name is projected via MIN() so the column exists in both modes;
-    -- downstream joins use {{vehicle_join_condition_*}} which is empty in pool mode.
+    -- Tier 1 — CALCULATED: one average per (segment, interval, vehicle type);
+    -- vehicle_name is '_pooled_' in pooled mode.
     tier1_calculated AS (
         SELECT
             obs.o_id,
             obs.d_id,
             obs.interval_id,
             min(obs.interval_name) as interval_name,
-            min(obs.vehicle_name) as vehicle_name,
+            obs.vehicle_name,
             min(obs.from_id) as from_id,
             min(obs.to_id) as to_id,
             min(obs.interval_start) as interval_start,
@@ -132,7 +163,7 @@ CREATE MATERIALIZED VIEW transit.od_stats AS (
             count(*) as n_samples,
             'calculated'::text as calc_method
         FROM od_observations obs
-        GROUP BY obs.o_id, obs.d_id, obs.interval_id, {vehicle_group_expr}
+        GROUP BY obs.o_id, obs.d_id, obs.interval_id, obs.vehicle_name
     ),
     -- ========================================================================
     -- PHASE 2: Build the full candidate set (od_segments × intervals) and layer
@@ -163,7 +194,7 @@ CREATE MATERIALIZED VIEW transit.od_stats AS (
     -- dist value. We pre-aggregate to one row per key here so downstream joins on
     -- `base` don't multiply candidate rows.
     od_segments_by_key AS (
-        SELECT o_id, d_id, vehicle_name, MAX(dist) AS dist
+        SELECT o_id, d_id, vehicle_name, AVG(dist) AS dist
         FROM od_segments
         GROUP BY o_id, d_id, vehicle_name
     ),

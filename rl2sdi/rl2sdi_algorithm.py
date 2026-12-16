@@ -132,10 +132,22 @@ class RL2SDIAlgorithm(QgsProcessingAlgorithm):
             p.setFlags(p.flags() | QgsProcessingParameterNumber.Flag.FlagAdvanced)
         self.addParameter(p)
 
-        # Stop-extraction parameters (all advanced, all with sensible defaults).
-        # Shared with the "Refresh SDI Derived Layers" tool so that editing
-        # stops/trips in GIS and refreshing reproduces the same pipeline.
-        add_stop_params_to_algorithm(self)
+        # Local time zone (required: RouteLab has none) + stop-extraction
+        # parameters (advanced). Shared with "Refresh SDI Derived Layers" so
+        # that editing stops/trips in GIS and refreshing reproduces the same
+        # pipeline.
+        add_stop_params_to_algorithm(self, timezone_required=True)
+
+    def checkParameterValues(self, parameters, context):
+        from ..tfc_tools_common.sdi_derived import validate_timezone
+        tz = (self.parameterAsString(parameters, "local_timezone", context) or "").strip()
+        try:
+            validate_timezone(tz)
+        except ValueError as e:
+            return (False, str(e) if tz else
+                    "Please give the local time zone of the survey city (e.g. Africa/Cairo). "
+                    "It is used to match survey times to the intervals.")
+        return super().checkParameterValues(parameters, context)
 
     def processAlgorithm(self, parameters, context, feedback):
         """
@@ -244,11 +256,13 @@ class RL2SDIAlgorithm(QgsProcessingAlgorithm):
     The plugin requires the following inputs:
     1. RouteLab database connection (credentials provided by TfC)
     2. PostGIS SDI connection where the data will be migrated
-    3. Enter the Project ID — the unique identifier for your RouteLab project<br>
+    3. Enter the Project ID — the unique identifier for your RouteLab project
+    4. Local time zone of the survey city (IANA name, e.g. Africa/Cairo) — survey times are
+       matched to the intervals in local time; it is also written to agency_timezone (GTFS)<br>
 
     <b>Advanced Parameters</b>
     • Headway fallback value (optional, for trips with missing headway data).
-    • Stop-extraction tuning — DBSCAN clustering, snap/terminal/spacing thresholds (meters), and per-vehicle vs. pooled OD travel-time speeds. Defaults preserve the historical pipeline.<br>
+    • Stop-extraction tuning — DBSCAN clustering, snap/terminal/spacing thresholds (meters), direction tolerance, and per-vehicle vs. pooled OD travel-time speeds.<br>
 
     <b>Outputs</b>
     • <code>raw</code> schema: cleaned RouteLab data.

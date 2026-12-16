@@ -131,6 +131,8 @@ def gpkg_table_name(postgres_table: str) -> str:
         "transit.trip_stops_sequence": "transit_trip_stops_sequence",
         "transit.od_stats": "transit_od_stats",
         "transit._stop_clusters": "transit__stop_clusters",
+        "transit._stop_points": "transit__stop_points",
+        "transit._derived_build_info": "tfc_derived_build_info",
         "transit.stops_auto": "transit_stops_auto",
         "transit.trips": "transit_trips",
         "raw.onboard_instances": "raw_onboard_instances",

@@ -32,7 +32,19 @@ tracker=https://github.com/transportforcairo/tfc_tools/issues
 
 # Recommended items:
 hasProcessingProvider=yes
-changelog=Version 2.4:
+changelog=Unreleased (main, Dec 2026) — SDI derived layers:
+    • Stops: direction of travel taken from each survey's own trip instead of GTFS direction_id (which only means something within one route). Fixes stops merged across carriageways, duplicate stops on the same kerb, and trips left with no stops on one side. Clusters per trip, then merged across trips that pass the same place in the same direction; opposite-direction stops paired by heading
+    • Coverage rescue thinned along each trip (one stop per rescue gap) instead of chaining a whole corridor into one stop; rescued stops can be terminals; rescue gap 0 now really disables it
+    • trip_stops_sequence: spacing measured from the last kept stop; stops numbered 1..n after filtering; stops only match trips going their way
+    • od_stats: a survey is timed only at the stops of its own trip; per-vehicle mode pools every survey of that vehicle type (any route) and no other; only segment pairs are timed; trip direction and path length checked
+    • od_stats intervals: matched in the city's local time zone (new 'Local time zone' parameter, stored with the data), [start, end), intervals that wrap past midnight, and weekday flags when the intervals have mon..sun columns
+    • Distances in the local UTM zone in both PostGIS and GeoPackage modes; the two now give identical stops, sequences and OD stats (tests_offline/ + parity checks)
+    • Refresh SDI (PostGIS): records what the views were built with; refreshes when nothing changed, rebuilds otherwise; reloads the auto stops; keeps manual stops; never changes a transit.stops table without a stop_source column; stable stop ids across refreshes; custom parameters no longer fail
+    • RL2SDI: derived layers built after the trip geometries are final (and that update is now committed); agency_timezone filled
+    • Export RouteLab to GeoPackage and Refresh SDI (GeoPackage) share one implementation (tfc_tools_common/sdi_derived.py)
+    • Much faster PostGIS build (Sousse ~38 s → ~1.5 s); linear on city-size data
+    • Removed the unused 'grid cell size' parameter
+    Version 2.4:
     • New GTFS editing workflow: edit the SDI source layers in QGIS, then re-export GTFS — Refresh SDI is now the hub that validates edits and rebuilds derived layers
     • Pre-flight GTFS attribute validation in Refresh SDI — checks stop/agency IDs, route_type, agency timezone, interval times, headways and cross-layer foreign keys; reports issues in the log, with an optional Strict validation mode that aborts on errors
     • Safe key repairs in Refresh SDI (opt-in) — remaps agency_id stored as a gid to its text code and coerces integer keys stored as "1.0" back to INTEGER, fixing common foreign_key_violation causes
