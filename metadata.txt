@@ -47,6 +47,9 @@ changelog=Version 3.0:
     RouteLab exports
     • Frequency-instance observations exported as raw_frequency_instance_observations (RL2SDI, RL2GPKG, SDI2GPKG)
     • Terminals digitised as single polygons no longer abort the GeoPackage export
+    Refresh SDI (GeoPackage) and GIS2GTFS
+    • Refresh rebuilt transit_trips_view differently from RL2GPKG/PostGIS: agency_id became the agency's number instead of its code, route_short lost the agency name, ids were stored as text and len_km was measured in Web Mercator (about 23 percent long in Sousse). It now matches the export; ids stay integers and lengths use the local UTM zone
+    • GIS2GTFS no longer fails on a refreshed GeoPackage (int/text trip id mismatch in frequencies), including files refreshed with 2.4
     SDI derived layers
     • Stops: direction of travel taken from each survey's own trip instead of GTFS direction_id (which only means something within one route). Fixes stops merged across carriageways, duplicate stops on the same kerb, and trips left with no stops on one side. Clusters per trip, then merged across trips that pass the same place in the same direction; opposite-direction stops paired by heading
     • Coverage rescue thinned along each trip (one stop per rescue gap) instead of chaining a whole corridor into one stop; rescued stops can be terminals; rescue gap 0 now really disables it

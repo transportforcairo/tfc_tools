@@ -40,7 +40,11 @@ def generate(data_dir, data_raw_dir):
     freq_df["interval_id"] = freq_df["interval_id"].astype(str)
     freq_df = freq_df[freq_df["interval_id"].isin(active_ids)].copy()
 
-    # Attach base trip_id (transit.trips.gid -> observer_id).
+    # Attach base trip_id (transit.trips.gid -> observer_id). Compare the ids
+    # as text: a GeoPackage refreshed with TfC Tools 2.4 stored trips_view.gid
+    # as text while trips_intervals.trip_id stayed an integer.
+    freq_df["trip_gid"] = freq_df["trip_gid"].astype(str)
+    trips_gdf["gid"] = trips_gdf["gid"].astype(str)
     freq_df = freq_df.merge(
         trips_gdf[["gid", "base_trip_id"]],
         left_on="trip_gid", right_on="gid", how="inner",

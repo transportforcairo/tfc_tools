@@ -690,32 +690,40 @@ class RefreshSDIDerivedLayersAlgorithm(QgsProcessingAlgorithm):
                 if feedback:
                     feedback.pushInfo(f"Could not read existing transit_trips_view for enrichment: {e}")
 
-        if not agencies.empty:
+        if not agencies.empty and "agency_id" in df.columns:
+            # As in rl2sdi/updated_trips_view.sql: transit_trips.agency_id is the
+            # agency's gid, and the view shows the agency's text code
+            # (agencies.agency_id) plus its common_name in route_short. Older
+            # files may already hold the code on trips, so join on whichever
+            # key the values actually match.
             ag = agencies.copy()
-            # Prefer joining on agency_id (text code) when both sides have it;
-            # fall back to gid otherwise. Coerce to str either way to tolerate
-            # int/text mismatches between exports.
-            if "agency_id" in df.columns and "agency_id" in ag.columns:
-                keep = [c for c in ["agency_id", "common_name", "vehicle_id"] if c in ag.columns]
-                ag = ag[keep].copy()
-                ag["agency_id"] = ag["agency_id"].astype(str)
-                df["agency_id"] = df["agency_id"].astype(str)
-                df = df.merge(ag, on="agency_id", how="left")
-            else:
-                keep = [c for c in ["gid", "agency_id", "common_name", "vehicle_id"] if c in ag.columns]
-                ag = ag[keep].rename(columns={"gid": "agency_gid"})
-                if "agency_gid" in ag.columns:
-                    ag["agency_gid"] = ag["agency_gid"].astype(str)
-                if "agency_id" in df.columns:
-                    df["agency_id"] = df["agency_id"].astype(str)
-                df = df.merge(ag, left_on="agency_id", right_on="agency_gid", how="left")
+            key = _key_text(df["agency_id"])
+            by_gid = ("gid" in ag.columns
+                      and key.isin(_key_text(ag["gid"])).sum()
+                      >= key.isin(_key_text(ag.get("agency_id", pd.Series(dtype=str)))).sum())
+            join_col = "gid" if by_gid else "agency_id"
+            keep = [c for c in ["gid", "agency_id", "common_name", "vehicle_id"] if c in ag.columns]
+            ag = ag[keep].rename(columns={c: f"_ag_{c}" for c in keep})
+            ag["_ag_key"] = _key_text(ag[f"_ag_{join_col}"])
+            df["_ag_key"] = key
+            ag = ag[ag["_ag_key"].notna()].drop_duplicates("_ag_key")
+            df = df.merge(ag, on="_ag_key", how="left")
+            if "_ag_agency_id" in df.columns:
+                # Show the code; keep the stored value where the agency is unknown.
+                df["agency_id"] = df["_ag_agency_id"].where(df["_ag_agency_id"].notna(), df["agency_id"])
+            if "_ag_common_name" in df.columns:
+                df["common_name"] = df["_ag_common_name"]
+            if "_ag_vehicle_id" in df.columns:
+                df["vehicle_id"] = df["_ag_vehicle_id"]
+            df = df.drop(columns=[c for c in df.columns if c.startswith("_ag_")])
         if not vehicles.empty and "vehicle_id" in df.columns:
             veh = vehicles.copy()
             keep = [c for c in ["gid", "name", "passenger_capacity"] if c in veh.columns]
             veh = veh[keep].rename(columns={"gid": "vehicle_gid", "name": "vehicle_name"})
             if "vehicle_gid" in veh.columns:
-                veh["vehicle_gid"] = veh["vehicle_gid"].astype(str)
-            df["vehicle_id"] = df["vehicle_id"].astype(str)
+                veh["vehicle_gid"] = _key_text(veh["vehicle_gid"])
+                veh = veh[veh["vehicle_gid"].notna()]
+            df["vehicle_id"] = _key_text(df["vehicle_id"])
             # Preserve any vehicle_name / passenger_capacity already present on
             # trips (rl2gpkg populates them directly) so the chained merge below
             # can't silently overwrite authoritative values with NULLs when
@@ -758,7 +766,7 @@ class RefreshSDIDerivedLayersAlgorithm(QgsProcessingAlgorithm):
             axis=1,
         )
         df["trip_short"] = df.apply(lambda r: f"{r.get('origin', '')}-{r.get('destination', '')}", axis=1)
-        df["len_km"] = df.to_crs(3857).geometry.length / 1000.0
+        df["len_km"] = _length_km(df)
         keep = [
             "gid", "observer_route_id", "route_type", "service_id", "route_short", "route_long",
             "observer_id", "direction_id", "o_id", "d_id", "origin", "destination", "agency_id",
@@ -766,6 +774,10 @@ class RefreshSDIDerivedLayersAlgorithm(QgsProcessingAlgorithm):
         ]
         keep = [c for c in keep if c in df.columns]
         out = df[keep].rename(columns={"observer_route_id": "route_id", df.geometry.name: "geometry"})
+        # The joins above compare keys as text. Give the key columns back the
+        # type they have in transit_trips, so the rewritten view keeps integer
+        # ids (GIS2GTFS and other readers join on them).
+        _restore_key_types(out, trips, ("gid", "o_id", "d_id"))
         return gpd.GeoDataFrame(out, geometry="geometry", crs=trips.crs)
 
     def _recompute_view_from_view(self, source: SDISource, layers: set[str], feedback) -> Optional[gpd.GeoDataFrame]:
@@ -826,9 +838,42 @@ class RefreshSDIDerivedLayersAlgorithm(QgsProcessingAlgorithm):
 
         # len_km from geometry (skipped if the CRS transform is unavailable).
         with contextlib.suppress(Exception):
-            df["len_km"] = df.to_crs(3857).geometry.length / 1000.0
+            df["len_km"] = _length_km(df)
 
         return df
+
+
+def _length_km(gdf: gpd.GeoDataFrame) -> pd.Series:
+    """Line length in km, measured in the local UTM zone (as the SQL does)."""
+    return gdf.to_crs(sdi_derived.metric_epsg_for(gdf)).geometry.length / 1000.0
+
+
+def _key_text(s: pd.Series) -> pd.Series:
+    """Ids as comparable text: 4, 4.0 and "4" all become "4"; codes stay as-is."""
+    num = pd.to_numeric(s, errors="coerce")
+    integral = num.notna() & (num == num.round())
+    out = s.astype(str).str.strip().astype(object)
+    out[integral] = num[integral].astype("int64").astype(str)
+    out[s.isna()] = None
+    return out
+
+
+def _restore_key_types(out: pd.DataFrame, base: pd.DataFrame, cols) -> None:
+    """Cast id columns of ``out`` back to their numeric type in ``base``.
+
+    Only columns that are numeric in ``base`` are touched; text codes (for
+    example an agency_id such as "SB") stay text. Ids that do not parse stay
+    missing rather than raising, and missing values use pandas' nullable Int64.
+    """
+    for c in cols:
+        if c not in out.columns or c not in base.columns:
+            continue
+        if not pd.api.types.is_numeric_dtype(base[c]):
+            continue
+        vals = pd.to_numeric(out[c], errors="coerce")
+        if pd.api.types.is_integer_dtype(base[c]) or str(base[c].dtype) == "Int64":
+            vals = vals.astype("Int64") if vals.isna().any() else vals.astype("int64")
+        out[c] = vals
 
 
 def _plugin_version() -> str:
