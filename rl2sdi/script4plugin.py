@@ -748,6 +748,84 @@ def run_migration(observer_db_params, sdi_db_params, observer_project_id, feedba
     )
     feedback.pushInfo("raw.frequency_instances is finished")
 
+
+    # ### Frequency Instance Observations
+    #
+    # One row per observed vehicle passage; these are the rows the
+    # v_frequency_instances_ext.avg_headway_sec expression aggregates over
+    # (it counts and diffs observations whose departed_at IS NOT NULL).
+    #
+    # Geometry: frequency_instance_observations.geometry is a nullable
+    # point, so it is COALESCEd onto the parent frequency instance's
+    # survey-point geometry and geom_source records which one was used.
+    # Without the fallback this layer would be unmappable for any
+    # deployment whose surveyors did not capture a per-observation fix.
+    run_ddl_sql("DROP table if exists raw.frequency_instance_observations CASCADE;", city_db_con)
+
+    try:
+        frequency_instance_observations = gpd.read_postgis(
+            con=observer_db_con,
+            sql="""
+                select
+                    o.id,
+                    o.frequency_instance_id,
+                    o.status,
+                    o.pre_arrival,
+                    o.departed_occupancy,
+                    o.arrived_occupancy,
+                    o.arrived_at,
+                    o.onboarding_at,
+                    o.departed_at,
+                    o.created_at,
+                    o.deleted_at,
+                    o.updated_at,
+                    o.metadata::text            as metadata,
+                    o.geometry_properties::text as geometry_properties,
+                    f.trip_id                   as trip_id,
+                    f."interval"                as "interval",
+                    f.status                    as frequency_instance_status,
+                    f.project_id                as project_id,
+                    f.setting_id                as setting_id,
+                    case
+                        when o.geometry is not null then 'observation'
+                        when f.geometry is not null then 'frequency_instance'
+                    end                         as geom_source,
+                    coalesce(o.geometry, f.geometry) as geometry
+                from frequency_instance_observations o
+                join v_frequency_instances_ext f
+                  on o.frequency_instance_id = f.id
+                where f.project_id = %(pid)s
+                  and o.deleted_at is null
+                  and (
+                        coalesce(o.geometry, f.geometry) is null
+                        or ST_IsValid(coalesce(o.geometry, f.geometry))
+                      )
+                """,  # nosec B608 - static SQL text using %(name)s pyformat; no interpolation of user values
+            geom_col="geometry",
+            params={"pid": OBSERVER_PROJECT_ID},
+        )
+
+        frequency_instance_observations = frequency_instance_observations.reset_index(names="gid")
+        frequency_instance_observations.to_postgis(
+            name="frequency_instance_observations",
+            schema="raw",
+            con=city_db_con,
+            if_exists="append",
+            dtype={"gid": Integer, "geometry": Geometry("GEOMETRY", srid=4326)},
+        )
+        feedback.pushInfo(
+            f"raw.frequency_instance_observations is finished "
+            f"({len(frequency_instance_observations)} rows)"
+        )
+    except Exception as e:
+        # Non-fatal: this is a supplementary QA layer, and stop processing,
+        # trip sequencing and od_stats all still run after this point. A
+        # deployment predating the observations table must not abort the run.
+        feedback.reportError(
+            f"Warning: raw.frequency_instance_observations was not created ({e}). "
+            "Continuing without it."
+        )
+
     
     # Reassign representative geometry to trips using updated algorithm (Frechet distance)
     # NOTE: This SQL is a static statement with no user-supplied values interpolated.

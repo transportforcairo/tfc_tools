@@ -138,6 +138,9 @@ def gpkg_table_name(postgres_table: str) -> str:
         "raw.onboard_instances": "raw_onboard_instances",
         "raw.stops": "raw_stops",
         "raw.trackpoints": "raw_trackpoints",
+        "raw.identification_instances": "raw_identification_instances",
+        "raw.frequency_instances": "raw_frequency_instances",
+        "raw.frequency_instance_observations": "raw_frequency_instance_observations",
     }
     return mapping.get(postgres_table, postgres_table.replace(".", "_"))
 

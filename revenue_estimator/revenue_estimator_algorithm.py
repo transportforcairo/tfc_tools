@@ -60,10 +60,10 @@ class RevenueEstimatorAlgorithm(QgsProcessingAlgorithm):
         return self.tr("Trip and Route Revenue Estimator")
 
     def group(self):
-        return self.tr("02 GIS Tools")
+        return self.tr("03 Analytics")
 
     def groupId(self):
-        return "gis_tools"
+        return "analytics"
 
     def createInstance(self):
         return RevenueEstimatorAlgorithm()
@@ -111,10 +111,10 @@ class RevenueEstimatorAlgorithm(QgsProcessingAlgorithm):
     """
 
     def icon(self):
-        return QIcon(_icon_path("icons", "GIS-icon.svg"))
+        return QIcon(_icon_path("icons", "Analytics-icon.svg"))
     # Optional: some QGIS builds prefer this for SVG
     def svgIconPath(self):
-        return _icon_path("icons", "GIS-icon.svg")
+        return _icon_path("icons", "Analytics-icon.svg")
     
 
     def initAlgorithm(self, config=None):
@@ -148,6 +148,19 @@ class RevenueEstimatorAlgorithm(QgsProcessingAlgorithm):
             fileFilter="GeoPackage (*.gpkg)",
             optional=True,
         ))
+
+        # Output formats, using the same control as every other tool in the
+        # 03 Analytics group. The GeoPackage is the estimator's own output and
+        # is always written; the report is a rendering of it.
+        self.addParameter(QgsProcessingParameterEnum(
+            "OUTPUT_FORMATS", self.tr("Output formats"),
+            options=["GeoPackage (.gpkg)", "Excel workbook (.xlsx)",
+                     "HTML report"],
+            allowMultiple=True, defaultValue=[0, 2]))
+        self.addParameter(QgsProcessingParameterBoolean(
+            "EMBED_XLSX",
+            self.tr("Embed the spreadsheet inside the HTML report"),
+            defaultValue=True))
 
         self.addParameter(QgsProcessingParameterFolderDestination(self.OUTPUT_FOLDER, self.tr("Output folder")))
 
@@ -238,4 +251,54 @@ class RevenueEstimatorAlgorithm(QgsProcessingAlgorithm):
         )
         output_folder = self.parameterAsString(parameters, self.OUTPUT_FOLDER, context)
         engine = RevenueEstimator(source=source, output_folder=output_folder, config=cfg)
-        return engine.run(feedback=feedback)
+        outputs = engine.run(feedback=feedback)
+
+        # ---- reporting -------------------------------------------------------
+        # Built by reading back the GeoPackage the estimator has just written,
+        # so the report cannot disagree with the data and the estimator itself
+        # needs no changes.
+        formats = [["gpkg", "xlsx", "html"][i] for i
+                   in self.parameterAsEnums(parameters, "OUTPUT_FORMATS", context)]
+        if formats and formats != ["gpkg"]:
+            try:
+                import os
+                from ..analytics.revenue_estimator.report import RevenueReport
+                from ..analytics.export.writers import write_result
+                from ..analytics.core.context import AnalysisContext
+
+                intervals = None
+                trips = None
+                try:
+                    ctx = AnalysisContext(source, feedback)
+                    intervals = ctx.intervals
+                    # transit_trips_view resolves the route identifier the
+                    # estimator records into the service name a reader knows.
+                    trips = ctx.trips_view
+                except Exception as exc:
+                    # Interval names only affect labelling, so a failure here
+                    # degrades the report rather than stopping it.
+                    feedback.pushInfo(
+                        f"Interval and route names unavailable ({exc}); the "
+                        f"report will use the identifiers stored in the "
+                        f"revenue output.")
+
+                gpkg = outputs.get("OUTPUT_GPKG") or os.path.join(
+                    output_folder, "revenue_estimation.gpkg")
+                feedback.pushInfo("Building the revenue report ...")
+                result = RevenueReport(gpkg, intervals=intervals, trips=trips,
+                                       feedback=feedback).run()
+                written = write_result(
+                    result, output_folder,
+                    [f for f in formats if f != "gpkg"],
+                    embed_xlsx=self.parameterAsBool(parameters, "EMBED_XLSX",
+                                                    context),
+                    feedback=feedback)
+                for key, path in written.items():
+                    outputs[f"OUTPUT_{key.upper()}"] = path
+            except Exception as exc:
+                # A reporting failure must not lose the estimate itself.
+                feedback.reportError(
+                    f"The revenue estimate was written, but the report could "
+                    f"not be built: {exc}")
+
+        return outputs

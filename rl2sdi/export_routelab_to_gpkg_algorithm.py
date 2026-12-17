@@ -339,7 +339,11 @@ class ExportRouteLabToGeoPackageAlgorithm(QgsProcessingAlgorithm):
                 ROW_NUMBER() OVER (ORDER BY t.id) AS gid,
                 t.name,
                 t.id::text AS observer_id,
-                t.geometry::geometry(MULTIPOLYGON,4326) AS geom
+                -- ST_Multi promotes Polygon to MultiPolygon. The bare
+                -- ::geometry(MULTIPOLYGON,4326) typmod cast only *asserts* the
+                -- type, it does not convert, so any terminal digitised as a
+                -- single Polygon aborted the whole export.
+                ST_Multi(t.geometry)::geometry(MULTIPOLYGON,4326) AS geom
             FROM terminals t
             WHERE t.setting_id = %(sid)s
               AND t.deleted_at IS NULL
@@ -627,6 +631,7 @@ class ExportRouteLabToGeoPackageAlgorithm(QgsProcessingAlgorithm):
 
         # Raw layers (optional)
         raw_stops = raw_trackpoints = raw_onboard = raw_identification = raw_frequency = None
+        raw_frequency_observations = None
         # Survey stops, trackpoints and instances are always read: the derived
         # layers are built from them. They are written out only if include_raw.
         feedback.pushInfo("Reading survey layers …")
@@ -703,6 +708,61 @@ class ExportRouteLabToGeoPackageAlgorithm(QgsProcessingAlgorithm):
                 params=q,
             )
 
+            # One row per observed vehicle passage -- the rows that
+            # v_frequency_instances_ext.avg_headway_sec aggregates over.
+            # frequency_instance_observations.geometry is a nullable point, so
+            # it is COALESCEd onto the parent instance's survey-point geometry;
+            # geom_source records which one was used.
+            try:
+                raw_frequency_observations = gpd.read_postgis(
+                    """
+                    select
+                        o.id,
+                        o.frequency_instance_id,
+                        o.status,
+                        o.pre_arrival,
+                        o.departed_occupancy,
+                        o.arrived_occupancy,
+                        o.arrived_at,
+                        o.onboarding_at,
+                        o.departed_at,
+                        o.created_at,
+                        o.deleted_at,
+                        o.updated_at,
+                        o.metadata::text            as metadata,
+                        o.geometry_properties::text as geometry_properties,
+                        f.trip_id                   as trip_id,
+                        f."interval"                as "interval",
+                        f.status                    as frequency_instance_status,
+                        f.project_id                as project_id,
+                        f.setting_id                as setting_id,
+                        case
+                            when o.geometry is not null then 'observation'
+                            when f.geometry is not null then 'frequency_instance'
+                        end                         as geom_source,
+                        coalesce(o.geometry, f.geometry) as geometry
+                    from frequency_instance_observations o
+                    join v_frequency_instances_ext f
+                      on o.frequency_instance_id = f.id
+                    where f.project_id = %(pid)s
+                      and o.deleted_at is null
+                      and (
+                            coalesce(o.geometry, f.geometry) is null
+                            or ST_IsValid(coalesce(o.geometry, f.geometry))
+                          )
+                    """,
+                    con=pg_conn,
+                    geom_col="geometry",
+                    params=q,
+                )
+            except Exception as e:
+                # Non-fatal: supplementary QA layer, and this tool is read-only.
+                feedback.reportError(
+                    f"Warning: raw_frequency_instance_observations was not exported ({e}). "
+                    "Continuing without it."
+                )
+                raw_frequency_observations = None
+
         pg_conn.close()
         # Best-effort cleanup: engine disposal can fail if already closed. Non-fatal.
         with contextlib.suppress(Exception):
@@ -745,7 +805,8 @@ class ExportRouteLabToGeoPackageAlgorithm(QgsProcessingAlgorithm):
             _write_df(conn, "tfc_meta", meta)
             _write_df(conn, "transit_vehicles", vehicles)
             _write_df(conn, "transit_agencies", agencies)
-            _write_df(conn, "transit_intervals", intervals.rename(columns={"name": "interval_name"}) if "name" in intervals.columns and "interval_name" not in intervals.columns else intervals)
+            # _write_df(conn, "transit_intervals", intervals.rename(columns={"name": "interval_name"}) if "name" in intervals.columns and "interval_name" not in intervals.columns else intervals)
+            _write_df(conn, "transit_intervals", intervals)
             _write_df(conn, "transit_trips_intervals", trips_intervals)
             _write_df(conn, "transit_trip_stops_sequence", trip_stops_sequence)
 
@@ -773,6 +834,8 @@ class ExportRouteLabToGeoPackageAlgorithm(QgsProcessingAlgorithm):
                 _write_gdf(out_gpkg, "raw_identification_instances", raw_identification)
             if raw_frequency is not None:
                 _write_gdf(out_gpkg, "raw_frequency_instances", raw_frequency)
+            if raw_frequency_observations is not None:
+                _write_gdf(out_gpkg, "raw_frequency_instance_observations", raw_frequency_observations)
 
         import json
         sdi_derived.write_build_info_gpkg(out_gpkg, {

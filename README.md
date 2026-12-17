@@ -1,20 +1,20 @@
 # TfC Tools QGIS Plugin
 
 **TfC Tools** is a QGIS plugin suite developed by [Transport for Cairo (TfC)](https://transportforcairo.com) to standardize and streamline transport data processing workflows.  
-It provides tools commonly used in TfC’s research and transport data management projects, covering field data migration, GTFS generation, and flow estimation.
+It provides tools commonly used in TfC’s research and transport data management projects, covering field data migration, GTFS generation, and network analytics.
 
 ---
 
 ## Plugin Overview
 
-TfC Tools includes three Processing Toolbox plugins that can be used independently or as part of a workflow:
+TfC Tools adds three groups to the Processing Toolbox. The tools can be used independently or as part of a workflow:
 
 **Workflow:**  
-`RouteLab → RL2SDI / RL2GPKG / SDI2GPKG → GeoPackage / SDI → GIS2GTFS / Revenue Estimator / Vehicle & Passenger Flow`
+`RouteLab → RL2SDI / RL2GPKG / SDI2GPKG → GeoPackage / SDI → GIS2GTFS / Analytics`
 
 ## Plugin Structure
 
-TfC Tools v2.0 introduces two tool groups:
+Since v3.0 the tools are organised in three groups:
 
 ### 1. RouteLab Tools
 Tools that migrate field survey data from TfC’s RouteLab database into standardized tables, either in GeoPackage format or in a PostgreSQL/PostGIS Spatial Data Infrastructure (SDI).
@@ -26,14 +26,23 @@ Tools that migrate field survey data from TfC’s RouteLab database into standar
 | RL2SDI (RouteLab to SDI Migration) | Migrates RouteLab survey data into a standardized PostGIS SDI schema. |
 
 ### 2. GIS Tools
-Tools for transport network analysis, GTFS generation, and transport metrics.
+Tools for GTFS generation and SDI maintenance.
 
 | Tool | Purpose |
 |-----|-----|
 | GIS2GTFS | Converts GIS data in a standards schema, either from a PostGIS SDI or a Geopackage file, into a valid GTFS feed. |
-| Refresh SDI derived layers | Rebuilds derived tables and materialized views in an SDI or GeoPackage. |
+| Refresh SDI derived layers | Rebuilds the stop network, stop sequences and travel times (and the other derived tables and materialized views) in an SDI or GeoPackage after edits. |
+
+### 3. Analytics
+Analysis and reporting tools. Each writes a GeoPackage and can also produce an Excel workbook and an HTML report.
+
+| Tool | Purpose |
+|-----|-----|
 | Trip and Route Revenue Estimator | Estimates potential revenue for routes and trips based on ridership and fare inputs. |
 | Vehicle and Passenger Flow Estimator | Estimates vehicle flows and passenger flows on road segments using standardized SDI or GeoPackage data. |
+| Commercial Speed and Delay | Commercial speed by network segment, time of day and vehicle type, and where running time is lost. |
+| Headway Regularity and Reliability | How dependable a service is, as distinct from how frequent, from the vehicle observations recorded in frequency surveys. |
+| Interchange Hubs and Stop-level Service | Where passengers can change between services, and how much service each of those places carries. |
 ---
 
 ## Installation

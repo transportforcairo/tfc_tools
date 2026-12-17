@@ -44,6 +44,7 @@ from qgis.core import (QgsProcessing,
                        QgsProcessingParameterProviderConnection,
                        QgsProcessingParameterString,
                        QgsProcessingParameterFolderDestination,
+                       QgsProcessingParameterBoolean,
                        QgsProcessingParameterDefinition)
 from .full_script import FlowEstimator
 
@@ -112,6 +113,27 @@ class VehiclePassengerFlowAlgorithm(QgsProcessingAlgorithm):
         )
 
         # Output folder
+        # Output formats, using the same control as every other tool in the
+        # 03 Analytics group. The GeoPackage is the estimator's own output and
+        # is always written; the workbook and the report are renderings of it.
+        self.addParameter(
+            QgsProcessingParameterEnum(
+                'OUTPUT_FORMATS',
+                'Output formats',
+                options=['GeoPackage (.gpkg)', 'Excel workbook (.xlsx)',
+                         'HTML report'],
+                allowMultiple=True,
+                defaultValue=[0, 2],
+            )
+        )
+        self.addParameter(
+            QgsProcessingParameterBoolean(
+                'EMBED_XLSX',
+                'Embed the spreadsheet inside the HTML report',
+                defaultValue=True,
+            )
+        )
+
         self.addParameter(
             QgsProcessingParameterFolderDestination(
                 'OUTPUT_FOLDER',
@@ -182,7 +204,56 @@ class VehiclePassengerFlowAlgorithm(QgsProcessingAlgorithm):
         )
         estimator.run(feedback=feedback)
 
-        return {'OUTPUT': output_folder}
+        # ---- reporting -------------------------------------------------------
+        # The estimator writes its own GeoPackage; the report is built by
+        # reading that back rather than by recomputing anything, so the numbers
+        # in the report are by construction the numbers in the data.
+        outputs = {'OUTPUT': output_folder}
+        formats = [['gpkg', 'xlsx', 'html'][i] for i
+                   in self.parameterAsEnums(parameters, 'OUTPUT_FORMATS', context)]
+        if formats and formats != ['gpkg']:
+            try:
+                import os
+                from ..analytics.vehicle_passenger_flow.report import FlowReport
+                from ..analytics.export.writers import write_result
+                from ..analytics.core.context import AnalysisContext
+                from ..tfc_tools_common.sdi_io import SDISource
+
+                intervals = None
+                try:
+                    source = (SDISource(mode='postgres', conn_name=connection_name)
+                              if source_mode == 0
+                              else SDISource(mode='gpkg', gpkg_path=gpkg_path))
+                    intervals = AnalysisContext(source, feedback).intervals
+                except Exception as exc:
+                    # Interval names only affect labelling, so a failure here
+                    # degrades the report rather than stopping it.
+                    feedback.pushInfo(
+                        f'Interval names unavailable ({exc}); the report will '
+                        f'use the labels stored in the flow output.')
+
+                flow_gpkg = os.path.join(output_folder,
+                                         'vehicle_passenger_flow.gpkg')
+                feedback.pushInfo('Building the flow report ...')
+                result = FlowReport(flow_gpkg, intervals=intervals,
+                                    feedback=feedback).run()
+                # The estimator already wrote the GeoPackage, so the reporter
+                # only renders the other formats.
+                written = write_result(
+                    result, output_folder,
+                    [f for f in formats if f != 'gpkg'],
+                    embed_xlsx=self.parameterAsBool(parameters, 'EMBED_XLSX',
+                                                    context),
+                    feedback=feedback)
+                for key, path in written.items():
+                    outputs[f'OUTPUT_{key.upper()}'] = path
+            except Exception as exc:
+                # A reporting failure must not lose the estimator's output.
+                feedback.reportError(
+                    f'The flow estimate was written, but the report could not '
+                    f'be built: {exc}')
+
+        return outputs
 
     def name(self):
         """
@@ -206,7 +277,7 @@ class VehiclePassengerFlowAlgorithm(QgsProcessingAlgorithm):
         Returns the name of the group this algorithm belongs to. This string
         should be localised.
         """
-        return self.tr('02 GIS Tools')
+        return self.tr('03 Analytics')
 
     def groupId(self):
         """
@@ -216,7 +287,7 @@ class VehiclePassengerFlowAlgorithm(QgsProcessingAlgorithm):
         contain lowercase alphanumeric characters only and no spaces or other
         formatting characters.
         """
-        return 'gis_tools'
+        return 'analytics'
     
     
     def shortHelpString(self):
@@ -260,7 +331,7 @@ class VehiclePassengerFlowAlgorithm(QgsProcessingAlgorithm):
         return VehiclePassengerFlowAlgorithm()
     
     def icon(self):
-        return QIcon(_icon_path("icons", "GIS-icon.svg"))
+        return QIcon(_icon_path("icons", "Analytics-icon.svg"))
     # Optional: some QGIS builds prefer this for SVG
     def svgIconPath(self):
-        return _icon_path("icons", "GIS-icon.svg")
+        return _icon_path("icons", "Analytics-icon.svg")

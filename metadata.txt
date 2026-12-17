@@ -1,27 +1,32 @@
 # This file contains metadata for your plugin.
 
-# This file should be included when you package your plugin.# Mandatory items:
+# This file should be included when you package your plugin.
+# Mandatory items:
 
 [general]
 name=TfC Tools
 qgisMinimumVersion=3.40
 description=A suite of tools by Transport for Cairo (TfC)
-version=2.4
+version=3.0
 author=Transport for Cairo
 email=info@transportforcairo.com
 
 about=TfC Tools is a QGIS plugin suite developed by Transport for Cairo (TfC) to streamline and standardise transport data processing workflows.
     The suite provides user-friendly interfaces for common analytical tasks used in TfC’s research and transport data management projects.
-    TfC Tools currently includes several tools organised into two groups:
-    1. RouteLab Tools: tools that migrate field survey data from TfC’s RouteLab database into standardised tables, either in GeoPackage format or in a PostGIS Spatial Data Infrastructure (SDI).
+    TfC Tools is organised into three groups in the Processing Toolbox:
+    1. RouteLab Tools: migrate field survey data from TfC’s RouteLab database into standardised tables, either in GeoPackage format or in a PostGIS Spatial Data Infrastructure (SDI).
        a. Export RouteLab to GeoPackage
        b. Export SDI (PostGIS) to GeoPackage
        c. RL2SDI (RouteLab to SDI Migration)
-    2. GIS Tools: tools for transport network analysis, GTFS generation, and transport metrics.
+    2. GIS Tools: GTFS generation and SDI maintenance.
        a. GIS2GTFS – converts GIS data into GTFS.
-       b. Refresh SDI derived layers – after manual GIS edits
-       c. Trip and Route Revenue Estimator
-       d. Vehicle and Passenger Flow Estimator
+       b. Refresh SDI derived layers – rebuilds stops, stop sequences and travel times after manual GIS edits
+    3. Analytics: analysis and reporting, each with GeoPackage, Excel and HTML report outputs.
+       a. Trip and Route Revenue Estimator
+       b. Vehicle and Passenger Flow Estimator
+       c. Commercial Speed and Delay
+       d. Headway Regularity and Reliability
+       e. Interchange Hubs and Stop-level Service
     User Guide (PDF): https://github.com/transportforcairo/tfc_tools/blob/main/tfc_tools_user_guide.pdf
 
 # Links
@@ -32,7 +37,15 @@ tracker=https://github.com/transportforcairo/tfc_tools/issues
 
 # Recommended items:
 hasProcessingProvider=yes
-changelog=Unreleased (main, Dec 2026) — SDI derived layers:
+changelog=Version 3.0:
+    New: Analytics group (03 Analytics)
+    • Three new tools: Commercial Speed and Delay, Headway Regularity and Reliability, Interchange Hubs and Stop-level Service
+    • Revenue Estimator and Vehicle and Passenger Flow move to the Analytics group (tool ids unchanged, so saved models keep working) and gain Excel and HTML report outputs
+    • Shared analytics foundation: one reader for PostGIS and GeoPackage sources, tagged data-quality notes, GeoPackage/Excel/HTML writers
+    RouteLab exports
+    • Frequency-instance observations exported as raw_frequency_instance_observations (RL2SDI, RL2GPKG, SDI2GPKG)
+    • Terminals digitised as single polygons no longer abort the GeoPackage export
+    SDI derived layers
     • Stops: direction of travel taken from each survey's own trip instead of GTFS direction_id (which only means something within one route). Fixes stops merged across carriageways, duplicate stops on the same kerb, and trips left with no stops on one side. Clusters per trip, then merged across trips that pass the same place in the same direction; opposite-direction stops paired by heading
     • Coverage rescue thinned along each trip (one stop per rescue gap) instead of chaining a whole corridor into one stop; rescued stops can be terminals; rescue gap 0 now really disables it
     • trip_stops_sequence: spacing measured from the last kept stop; stops numbered 1..n after filtering; stops only match trips going their way
@@ -80,7 +93,7 @@ changelog=Unreleased (main, Dec 2026) — SDI derived layers:
 
 
 # Tags are comma separated with spaces allowed
-tags=transport,transit,gtfs,postgis,gis,qgis,flows,geopandas,sdx,sdI,python
+tags=transport,transit,public transport,paratransit,gtfs,postgis,sdi,flows,analytics,geopandas,python
 
 category=Analysis
 icon=icons/TfC-tools-icon.png
@@ -95,8 +108,6 @@ deprecated=False
 # Check the documentation for more information.
 # plugin_dependencies=
 
-Category of the plugin: Raster, Vector, Database or Web
-# category=
 
 # If the plugin can run on QGIS Server.
 server=False

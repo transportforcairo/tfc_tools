@@ -26,6 +26,7 @@ import argparse
 import configparser
 import os
 import sys
+import time
 import zipfile
 from pathlib import Path
 
@@ -36,6 +37,7 @@ ROOT = Path(__file__).resolve().parent
 EXCLUDE_DIRS = {
     "test", "tests", "tests_offline", "__pycache__", ".git", ".pytest_cache",
     "scripts",          # dev shell helpers
+    "docs",             # internal developer documentation and test outputs
     ".mypy_cache", ".ruff_cache",
 }
 
@@ -121,8 +123,15 @@ def main(argv=None) -> int:
 
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
         for rel in files:
-            # QGIS requires everything under a single top-level plugin folder.
-            zf.write(ROOT / rel, arcname=str(Path(PLUGIN_NAME) / rel))
+            # QGIS requires everything under a single top-level plugin folder,
+            # with forward slashes. Permissions are set explicitly to rw-r--r--
+            # so no file ships with an executable bit, whatever the OS.
+            src = ROOT / rel
+            info = zipfile.ZipInfo(f"{PLUGIN_NAME}/{rel.as_posix()}",
+                                   date_time=time.localtime(src.stat().st_mtime)[:6])
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = (0o100644 << 16)
+            zf.writestr(info, src.read_bytes())
 
     size_kb = zip_path.stat().st_size / 1024
     print(f"Built {zip_path.name} — {len(files)} files, {size_kb:.0f} KB")

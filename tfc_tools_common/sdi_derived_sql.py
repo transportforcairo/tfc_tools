@@ -32,6 +32,18 @@ SQL_FILES = [
     "od_stats.sql",
 ]
 BUILD_INFO = "transit._derived_build_info"
+# Fixed statement text (no string building) for the build-info table.
+_SQL_READ_BUILD_INFO = "SELECT key, value FROM transit._derived_build_info"
+_SQL_WRITE_BUILD_INFO = (
+    "INSERT INTO transit._derived_build_info (key, value, updated_at) VALUES (%s, %s, now()) "
+    "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()")
+# REFRESH statements for the views a quick refresh re-runs, keyed by view.
+_SQL_REFRESH = {
+    "transit.trips_view": "REFRESH MATERIALIZED VIEW transit.trips_view",
+    "transit._stop_points": "REFRESH MATERIALIZED VIEW transit._stop_points",
+    "transit._stop_clusters": "REFRESH MATERIALIZED VIEW transit._stop_clusters",
+    "transit.stops_auto": "REFRESH MATERIALIZED VIEW transit.stops_auto",
+}
 
 
 class _NullFeedback:
@@ -177,15 +189,12 @@ def fingerprint(params, tz: str, ctx: dict) -> str:
 def read_build_info(cur) -> dict:
     if not _exists(cur, "transit", "_derived_build_info"):
         return {}
-    return dict(_q(cur, f"SELECT key, value FROM {BUILD_INFO}"))  # nosec B608 — constant table name
+    return dict(_q(cur, _SQL_READ_BUILD_INFO))
 
 
 def _write_build_info(cur, info: dict):
     for k, v in info.items():
-        cur.execute(
-            f"INSERT INTO {BUILD_INFO} (key, value, updated_at) VALUES (%s, %s, now()) "  # nosec B608 — constant
-            "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()",
-            (k, None if v is None else str(v)))
+        cur.execute(_SQL_WRITE_BUILD_INFO, (k, None if v is None else str(v)))
 
 
 def _prepare_stops_table(cur, ctx, fb) -> bool:
@@ -261,12 +270,11 @@ def rebuild_postgres_derived(conn, params, feedback=None, *, rebuild_stops: bool
 
         if quick:
             fb.pushInfo("Settings unchanged since the last build: refreshing the views.")
-            for v in ("transit.trips_view", "transit._stop_points", "transit._stop_clusters",
-                      "transit.stops_auto"):
+            for v in _SQL_REFRESH:
                 if v in ("transit._stop_clusters",) and not include_qa:
                     continue
                 fb.pushInfo(f"Refreshing {v} …")
-                cur.execute(f"REFRESH MATERIALIZED VIEW {v}")  # nosec B608 — constant names
+                cur.execute(_SQL_REFRESH[v])
         else:
             for name in ("updated_trips_view.sql", "create_processed_stops.sql"):
                 fb.pushInfo(f"Building from {name} …")

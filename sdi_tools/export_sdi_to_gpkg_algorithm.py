@@ -41,13 +41,6 @@ def _icon_path(*parts):
     root = os.path.abspath(os.path.join(here, ".."))     # tfc_tools/
     return os.path.join(root, *parts)
 
-
-def _icon_path(*parts):
-    # __file__ is inside tfc_tools/rl2sdi/
-    here = os.path.dirname(__file__)
-    root = os.path.abspath(os.path.join(here, ".."))     # tfc_tools/
-    return os.path.join(root, *parts)
-
 def _sqlite_type_from_series(s: pd.Series) -> str:
     if pd.api.types.is_integer_dtype(s):
         return "INTEGER"
@@ -293,6 +286,7 @@ class ExportSDIToGeoPackageAlgorithm(QgsProcessingAlgorithm):
         raw_trackpoints = None
         raw_identification = None
         raw_frequency = None
+        raw_frequency_observations = None
         if include_raw:
             try:
                 raw_onboard = read_gdf(source, "raw.onboard_instances", geom_col="geometry")
@@ -315,6 +309,12 @@ class ExportSDIToGeoPackageAlgorithm(QgsProcessingAlgorithm):
                 raw_frequency = read_gdf(source, "raw.frequency_instances", geom_col="geometry")
             except Exception:
                 raw_frequency = None
+            try:
+                raw_frequency_observations = read_gdf(
+                    source, "raw.frequency_instance_observations", geom_col="geometry"
+                )
+            except Exception:
+                raw_frequency_observations = None
 
         feedback.pushInfo("Writing GeoPackage…")
 
@@ -375,6 +375,8 @@ class ExportSDIToGeoPackageAlgorithm(QgsProcessingAlgorithm):
                 _write_gdf(out_gpkg, "raw_identification_instances", raw_identification)
             if raw_frequency is not None:
                 _write_gdf(out_gpkg, "raw_frequency_instances", raw_frequency)
+            if raw_frequency_observations is not None:
+                _write_gdf(out_gpkg, "raw_frequency_instance_observations", raw_frequency_observations)
 
         embed_default_forms(out_gpkg, feedback)
         feedback.pushInfo(f"GeoPackage written: {out_gpkg}")

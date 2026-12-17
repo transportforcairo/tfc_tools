@@ -301,7 +301,7 @@ def get_avg_occupancy_per_segment_v3_sdi_timeproxy(
     .map({"true": True, "false": False}))
 
     valid_onboard_instances = valid_onboard_instances[
-        valid_onboard_instances["valid"] == True
+        valid_onboard_instances["valid"].eq(True)
     ]
     
     valid_raw_stops = raw_stops_gdf.drop(columns="gid", errors="ignore").merge(

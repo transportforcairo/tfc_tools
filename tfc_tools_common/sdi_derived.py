@@ -91,6 +91,11 @@ STOP_POINTS_LAYER = "transit__stop_points"
 STOP_CLUSTERS_LAYER = "transit__stop_clusters"
 STOPS_AUTO_LAYER = "transit_stops_auto"
 BUILD_INFO_TABLE = "tfc_derived_build_info"
+_SQL_GPKG_READ_BUILD_INFO = 'SELECT key, value FROM "tfc_derived_build_info"'
+_SQL_GPKG_CREATE_BUILD_INFO = ('CREATE TABLE IF NOT EXISTS "tfc_derived_build_info" '
+                               "(key TEXT PRIMARY KEY, value TEXT)")
+_SQL_GPKG_WRITE_BUILD_INFO = ('INSERT OR REPLACE INTO "tfc_derived_build_info" '
+                              "(key, value) VALUES (?, ?)")
 
 
 class _NullFeedback:
@@ -1005,12 +1010,12 @@ def fill_tier2_trip_neighbors(merged: pd.DataFrame, tss: pd.DataFrame) -> pd.Dat
                 if np.isfinite(sp[i]):
                     continue
                 L = fin[fin < i]; R = fin[fin > i]
-                l = L[-1] if len(L) else None; r = R[0] if len(R) else None
-                if l is not None and r is not None:
-                    wl, wr = 1.0 / (i - l), 1.0 / (r - i)
-                    s = (wl * sp[l] + wr * sp[r]) / (wl + wr)
-                elif l is not None:
-                    s = sp[l]
+                lo = L[-1] if len(L) else None; r = R[0] if len(R) else None
+                if lo is not None and r is not None:
+                    wl, wr = 1.0 / (i - lo), 1.0 / (r - i)
+                    s = (wl * sp[lo] + wr * sp[r]) / (wl + wr)
+                elif lo is not None:
+                    s = sp[lo]
                 else:
                     s = sp[r]
                 est.setdefault((o[i], d[i], v[i], iv), float(s))
@@ -1136,12 +1141,12 @@ def read_build_info_gpkg(gpkg_path: str) -> dict:
         ok = con.execute("SELECT 1 FROM sqlite_master WHERE name = ?", (BUILD_INFO_TABLE,)).fetchone()
         if not ok:
             return {}
-        return dict(con.execute(f'SELECT key, value FROM "{BUILD_INFO_TABLE}"').fetchall())  # nosec B608 — constant name
+        return dict(con.execute(_SQL_GPKG_READ_BUILD_INFO).fetchall())
 
 
 def write_build_info_gpkg(gpkg_path: str, info: dict) -> None:
     import sqlite3
     with sqlite3.connect(gpkg_path) as con:
-        con.execute(f'CREATE TABLE IF NOT EXISTS "{BUILD_INFO_TABLE}" (key TEXT PRIMARY KEY, value TEXT)')  # nosec B608
+        con.execute(_SQL_GPKG_CREATE_BUILD_INFO)
         for k, v in info.items():
-            con.execute(f'INSERT OR REPLACE INTO "{BUILD_INFO_TABLE}" (key, value) VALUES (?, ?)', (k, None if v is None else str(v)))  # nosec B608
+            con.execute(_SQL_GPKG_WRITE_BUILD_INFO, (k, None if v is None else str(v)))

@@ -359,7 +359,7 @@ class RevenueEstimator:
         total_pax = float(od_df["passenger_count"].sum()) if not od_df.empty else 0.0
         avg_frac = float((od_df["traveled_fraction"] * od_df["passenger_count"]).sum() / total_pax) if total_pax > 0 else math.nan
         avg_fare = float((od_df["estimated_paid_fare"] * od_df["passenger_count"]).sum() / total_pax) if total_pax > 0 else math.nan
-        terminal_alight_pax = float(od_df.loc[od_df["inferred_terminal_alight"] == True, "passenger_count"].sum()) if not od_df.empty else 0.0
+        terminal_alight_pax = float(od_df.loc[od_df["inferred_terminal_alight"].eq(True), "passenger_count"].sum()) if not od_df.empty else 0.0
         return {
             "onboard_instance_id": oi["onboard_instance_id"],
             "trip_ref": oi["trip_ref"],
