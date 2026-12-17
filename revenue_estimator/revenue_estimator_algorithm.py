@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 
 from ..tfc_tools_common import ensure_paths, ensure_deps
+from ..tfc_tools_common.sdi_source_toggle_wrapper import source_toggle_metadata
 ensure_paths()
 
 from qgis.PyQt.QtCore import QCoreApplication
@@ -124,12 +125,8 @@ class RevenueEstimatorAlgorithm(QgsProcessingAlgorithm):
             options=["PostGIS (QGIS connection)", "GeoPackage (RouteLab / SDI export)"],
             defaultValue=0,
         )
-        src_param.setMetadata({
-            "widget_wrapper": {
-                "class": "tfc_tools.tfc_tools_common.sdi_source_toggle_wrapper.SDISourceToggleWidgetWrapper",
-                "enable_map": {"0": [self.SDI_CONNECTION], "1": [self.SDI_GPKG]},
-            }
-        })
+        src_param.setMetadata(source_toggle_metadata(
+            {"0": [self.SDI_CONNECTION], "1": [self.SDI_GPKG]}))
         self.addParameter(src_param)
 
         self.addParameter(QgsProcessingParameterProviderConnection(

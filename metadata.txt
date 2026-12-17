@@ -6,6 +6,7 @@
 [general]
 name=TfC Tools
 qgisMinimumVersion=3.40
+qgisMaximumVersion=4.99
 description=A suite of tools by Transport for Cairo (TfC)
 version=3.0
 author=Transport for Cairo
@@ -38,6 +39,7 @@ tracker=https://github.com/transportforcairo/tfc_tools/issues
 # Recommended items:
 hasProcessingProvider=yes
 changelog=Version 3.0:
+    • Runs on QGIS 3.40+ and QGIS 4 (Qt6). On QGIS 4 the SDI source choice no longer greys out the unused input (QGIS 4 dropped the legacy widget wrappers); the selected source still decides which input is used
     New: Analytics group (03 Analytics)
     • Three new tools: Commercial Speed and Delay, Headway Regularity and Reliability, Interchange Hubs and Stop-level Service
     • Revenue Estimator and Vehicle and Passenger Flow move to the Analytics group (tool ids unchanged, so saved models keep working) and gain Excel and HTML report outputs

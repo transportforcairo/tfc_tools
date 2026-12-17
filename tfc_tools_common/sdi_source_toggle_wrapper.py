@@ -9,6 +9,12 @@ mutually-exclusive inputs are visually disabled when not applicable.
 We implement this using the Processing 'widget_wrapper' metadata mechanism,
 which allows attaching a custom wrapper to a parameter without building a
 full custom dialog.
+
+QGIS 4 removed the legacy ``processing.gui.wrappers`` module this relies on.
+There the toggle is simply not attached: ``source_toggle_metadata`` returns no
+metadata, the dialog shows both inputs enabled, and each algorithm still
+decides which input to use from the selected source when it runs. On QGIS 3
+nothing changes.
 """
 
 from __future__ import annotations
@@ -20,9 +26,29 @@ from qgis.PyQt.QtWidgets import QComboBox
 
 from qgis.core import QgsProcessingParameterEnum
 
-# processing.gui.wrappers.WidgetWrapper is the supported base
-# for metadata-defined wrappers in QGIS Processing dialogs.
-from processing.gui.wrappers import WidgetWrapper
+# processing.gui.wrappers.WidgetWrapper is the base for metadata-defined
+# wrappers in QGIS 3 Processing dialogs. It does not exist in QGIS 4.
+try:
+    from processing.gui.wrappers import WidgetWrapper
+    TOGGLE_AVAILABLE = True
+except ImportError:  # QGIS 4: legacy Python widget wrappers were removed
+    WidgetWrapper = object
+    TOGGLE_AVAILABLE = False
+
+_WRAPPER_CLASS = (
+    "tfc_tools.tfc_tools_common.sdi_source_toggle_wrapper.SDISourceToggleWidgetWrapper"
+)
+
+
+def source_toggle_metadata(enable_map: Dict[str, List[str]]) -> dict:
+    """Parameter metadata that attaches the toggle, or {} where unsupported.
+
+    ``enable_map`` maps enum indices (as strings) to the parameter names to
+    enable for that choice, e.g. ``{"0": ["SDI_CONNECTION"], "1": ["SDI_GPKG"]}``.
+    """
+    if not TOGGLE_AVAILABLE:
+        return {}
+    return {"widget_wrapper": {"class": _WRAPPER_CLASS, "enable_map": enable_map}}
 
 
 class SDISourceToggleWidgetWrapper(WidgetWrapper):

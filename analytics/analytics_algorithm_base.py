@@ -33,7 +33,7 @@ from qgis.core import (
 
 from ..tfc_tools_common.deps import ensure_deps
 from ..tfc_tools_common.sdi_io import SDISource
-from ..tfc_tools_common.sdi_source_toggle_wrapper import SDISourceToggleWidgetWrapper
+from ..tfc_tools_common.sdi_source_toggle_wrapper import source_toggle_metadata
 from .core.context import AnalysisContext
 from .export.writers import write_result
 
@@ -106,15 +106,10 @@ class TfCAnalyticsAlgorithmBase(QgsProcessingAlgorithm):
         )
         # Grey out whichever input does not apply to the chosen source, the
         # same behaviour as the existing RouteLab and GIS tools.
-        source_param.setMetadata({
-            "widget_wrapper": {
-                "class": SDISourceToggleWidgetWrapper,
-                "enable_map": {
-                    "0": [self.SDI_CONNECTION],
-                    "1": [self.SDI_GPKG],
-                },
-            }
-        })
+        source_param.setMetadata(source_toggle_metadata({
+            "0": [self.SDI_CONNECTION],
+            "1": [self.SDI_GPKG],
+        }))
         self.addParameter(source_param)
 
         self.addParameter(QgsProcessingParameterProviderConnection(

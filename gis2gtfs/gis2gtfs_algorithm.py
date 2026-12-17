@@ -45,6 +45,7 @@ from qgis.core import (QgsProcessing,
                        QgsProcessingParameterDefinition)  
 import os
 from ..tfc_tools_common import ensure_deps
+from ..tfc_tools_common.sdi_source_toggle_wrapper import source_toggle_metadata
 from .build import run_gtfs_pipeline
 
 # for icon
@@ -103,17 +104,10 @@ class GIS2GTFSAlgorithm(QgsProcessingAlgorithm):
             ],
             defaultValue=0
         )
-        src_param.setMetadata(
-            {
-                'widget_wrapper': {
-                    'class': 'tfc_tools.tfc_tools_common.sdi_source_toggle_wrapper.SDISourceToggleWidgetWrapper',
-                    'enable_map': {
-                        '0': [self.CONN_NAME],   # PostGIS
-                        '1': [self.SDI_GPKG],    # GeoPackage
-                    }
-                }
-            }
-        )
+        src_param.setMetadata(source_toggle_metadata({
+            '0': [self.CONN_NAME],   # PostGIS
+            '1': [self.SDI_GPKG],    # GeoPackage
+        }))
         self.addParameter(src_param)
 
         # 1. SDI DB connection (PostGIS)

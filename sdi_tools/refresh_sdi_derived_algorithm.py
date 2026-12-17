@@ -22,6 +22,7 @@ from qgis.core import (
 )
 
 from ..tfc_tools_common import ensure_paths, ensure_deps
+from ..tfc_tools_common.sdi_source_toggle_wrapper import source_toggle_metadata
 from ..tfc_tools_common.sdi_io import SDISource, postgres_engine_from_qgis_connection, read_df
 from ..tfc_tools_common.layer_styles import embed_default_forms
 from ..validation.gtfs_attributes import validate_gtfs_attributes
@@ -205,17 +206,10 @@ class RefreshSDIDerivedLayersAlgorithm(QgsProcessingAlgorithm):
             ],
             defaultValue=0,
         )
-        src_param.setMetadata(
-            {
-                "widget_wrapper": {
-                    "class": "tfc_tools.tfc_tools_common.sdi_source_toggle_wrapper.SDISourceToggleWidgetWrapper",
-                    "enable_map": {
-                        "0": [self.SDI_CONNECTION],
-                        "1": [self.SDI_GPKG],
-                    },
-                }
-            }
-        )
+        src_param.setMetadata(source_toggle_metadata({
+            "0": [self.SDI_CONNECTION],
+            "1": [self.SDI_GPKG],
+        }))
         self.addParameter(src_param)
 
         self.addParameter(
