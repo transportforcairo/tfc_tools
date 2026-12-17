@@ -127,7 +127,7 @@ class TfCAnalyticsAlgorithmBase(QgsProcessingAlgorithm):
         self.addParameter(QgsProcessingParameterFile(
             self.SDI_GPKG,
             self.tr("SDI GeoPackage"),
-            behavior=QgsProcessingParameterFile.File,
+            behavior=QgsProcessingParameterFile.Behavior.File,
             fileFilter="GeoPackage (*.gpkg)",
             optional=True,
         ))

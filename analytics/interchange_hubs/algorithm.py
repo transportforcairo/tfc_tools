@@ -79,7 +79,7 @@ class InterchangeHubsAlgorithm(TfCAnalyticsAlgorithmBase):
         self.addParameter(QgsProcessingParameterNumber(
             self.CLUSTER_DISTANCE,
             self.tr("Clustering distance between stops (metres)"),
-            type=QgsProcessingParameterNumber.Double,
+            type=QgsProcessingParameterNumber.Type.Double,
             defaultValue=100.0, minValue=0.0, maxValue=2000.0,
         ))
         self.addParameter(QgsProcessingParameterBoolean(
@@ -90,7 +90,7 @@ class InterchangeHubsAlgorithm(TfCAnalyticsAlgorithmBase):
         self.addParameter(QgsProcessingParameterNumber(
             self.TOP_N,
             self.tr("Number of nodes to show in the ranked charts"),
-            type=QgsProcessingParameterNumber.Integer,
+            type=QgsProcessingParameterNumber.Type.Integer,
             defaultValue=20, minValue=5, maxValue=100,
         ))
 

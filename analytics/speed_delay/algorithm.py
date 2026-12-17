@@ -91,13 +91,13 @@ class SpeedDelayAlgorithm(TfCAnalyticsAlgorithmBase):
         self.addParameter(QgsProcessingParameterNumber(
             self.MAX_SPEED,
             self.tr("Maximum plausible segment speed (km/h)"),
-            type=QgsProcessingParameterNumber.Double,
+            type=QgsProcessingParameterNumber.Type.Double,
             defaultValue=90.0, minValue=1.0, maxValue=200.0,
         ))
         self.addParameter(QgsProcessingParameterNumber(
             self.MIN_SPEED,
             self.tr("Minimum plausible segment speed (km/h)"),
-            type=QgsProcessingParameterNumber.Double,
+            type=QgsProcessingParameterNumber.Type.Double,
             defaultValue=1.0, minValue=0.0, maxValue=30.0,
         ))
         self.addParameter(QgsProcessingParameterBoolean(
@@ -108,13 +108,13 @@ class SpeedDelayAlgorithm(TfCAnalyticsAlgorithmBase):
         self.addParameter(QgsProcessingParameterNumber(
             self.SLOWEST_N,
             self.tr("Number of slowest segments to list"),
-            type=QgsProcessingParameterNumber.Integer,
+            type=QgsProcessingParameterNumber.Type.Integer,
             defaultValue=20, minValue=5, maxValue=200,
         ))
         self.addParameter(QgsProcessingParameterNumber(
             self.MIN_SEGMENTS_PER_CELL,
             self.tr("Minimum segments required to report a route/interval cell"),
-            type=QgsProcessingParameterNumber.Integer,
+            type=QgsProcessingParameterNumber.Type.Integer,
             defaultValue=1, minValue=1, maxValue=50,
         ))
 

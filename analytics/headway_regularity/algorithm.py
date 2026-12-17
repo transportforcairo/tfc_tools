@@ -100,19 +100,19 @@ class HeadwayRegularityAlgorithm(TfCAnalyticsAlgorithmBase):
         self.addParameter(QgsProcessingParameterNumber(
             self.MIN_HEADWAYS,
             self.tr("Minimum observed headways required to grade a service"),
-            type=QgsProcessingParameterNumber.Integer,
+            type=QgsProcessingParameterNumber.Type.Integer,
             defaultValue=5, minValue=2, maxValue=100,
         ))
         self.addParameter(QgsProcessingParameterNumber(
             self.MAX_HEADWAY_MIN,
             self.tr("Maximum plausible observed headway (minutes)"),
-            type=QgsProcessingParameterNumber.Double,
+            type=QgsProcessingParameterNumber.Type.Double,
             defaultValue=180.0, minValue=5.0, maxValue=1440.0,
         ))
         self.addParameter(QgsProcessingParameterNumber(
             self.MIN_HEADWAY_SEC,
             self.tr("Minimum plausible observed headway (seconds)"),
-            type=QgsProcessingParameterNumber.Double,
+            type=QgsProcessingParameterNumber.Type.Double,
             defaultValue=0.0, minValue=0.0, maxValue=600.0,
         ))
 
